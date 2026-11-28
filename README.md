@@ -1,6 +1,6 @@
 # Fuzzy Display
 
-A reduced fork of [DeskPad](https://github.com/Stengo/DeskPad), used by Fuzzy Macro to give one Roblox client a 1920x1080 game area at 1x scale. Based on DeskPad commit c3349f0e237e000cb4826fb3ea1cdd1c44949461. DeskPad's MIT license and the original display declarations are retained.
+A reduced fork of [DeskPad](https://github.com/Stengo/DeskPad), used by Fuzzy Macro to give one Roblox client a 1920x1080, 1600x900 or 1366x768 game area at 1x scale. Based on DeskPad commit c3349f0e237e000cb4826fb3ea1cdd1c44949461. DeskPad's MIT license and the original display declarations are retained.
 
 The helper keeps Roblox windowed on an extended virtual monitor. The monitor includes space for native window decorations and the menu bar/Dock. Its single 60 Hz mode is resized to accommodate those measured insets. The helper measures Roblox's native title bar through Accessibility and verifies the outer window's position and size against the requested game area. A borderless, noninteractive preview shows only the game on the physical display, preserving aspect ratio without taking keyboard focus.
 
@@ -14,7 +14,7 @@ Fuzzy keeps a pinned copy of the archive, its SHA-256 and source commit in its m
 
 ## Integration protocol
 
-Launch the app's Contents/MacOS/FuzzyDisplay executable with a private session directory and its owning GUI PID. `--version` prints the version without creating an app or display.
+Launch the app's Contents/MacOS/FuzzyDisplay executable with a private session directory, its owning GUI PID and the game-area size (1920x1080, 1600x900 or 1366x768). `--version` prints the version without creating an app or display.
 
 Fuzzy atomically writes command.json containing a unique id and an action. Actions are prepare, show, hide and quit. status.json reports protocol version 1, the completed command id, display and content rectangles in global Quartz points, window identity, readiness, error and heartbeat timestamp. Status is written atomically. Fuzzy serializes commands across its processes.
 
