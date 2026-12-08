@@ -6,6 +6,8 @@ final class DisplayHelper: NSObject, NSApplicationDelegate {
     let directory: URL
     let parent: pid_t
     let physical: NSScreen
+    let width: Int
+    let gameHeight: Int
     var display: CGVirtualDisplay?
     var stream: CGDisplayStream?
     var preview: NSWindow?
@@ -24,16 +26,18 @@ final class DisplayHelper: NSObject, NSApplicationDelegate {
     var coveredSince: Date?
     var coverError = ""
 
-    init(directory: URL, parent: pid_t) {
+    init(directory: URL, parent: pid_t, width: Int, height: Int) {
         self.directory = directory
         self.parent = parent
+        self.width = width
+        self.gameHeight = height
         // NSScreen.main follows the focused Roblox window onto a virtual display.
         let primaryID = CGMainDisplayID()
         physical = NSScreen.screens.first {
             ($0.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? NSNumber)?.uint32Value == primaryID
         }!
-        let frame = NSWindow.frameRect(forContentRect: CGRect(x: 0, y: 0, width: 1920, height: 1080), styleMask: [.titled, .closable, .miniaturizable, .resizable])
-        titleHeight = frame.height - 1080
+        let frame = NSWindow.frameRect(forContentRect: CGRect(x: 0, y: 0, width: width, height: height), styleMask: [.titled, .closable, .miniaturizable, .resizable])
+        titleHeight = frame.height - CGFloat(height)
     }
 
     func applicationDidFinishLaunching(_ notification: Notification) {
@@ -62,13 +66,14 @@ final class DisplayHelper: NSObject, NSApplicationDelegate {
         descriptor.vendorID = 0x4675
         descriptor.productID = 0x7A79
         descriptor.serialNum = 1
-        descriptor.maxPixelsWide = 1920
+        descriptor.maxPixelsWide = UInt32(width)
         descriptor.maxPixelsHigh = 4096
-        descriptor.sizeInMillimeters = CGSize(width: 508, height: 286)
+        // Same physical pixel density (about 96 DPI) for every game-area size.
+        descriptor.sizeInMillimeters = CGSize(width: 508.0 * Double(width) / 1920, height: 286.0 * Double(gameHeight) / 1080)
         guard let created = CGVirtualDisplay(descriptor: descriptor) else { throw fail("macOS could not create Fuzzy Display.") }
         display = created
         let insets = physical.frame.height - physical.visibleFrame.height
-        try configure(height: Int(ceil(1080 + titleHeight + insets)))
+        try configure(height: Int(ceil(CGFloat(gameHeight) + titleHeight + insets)))
         try useSRGBProfile(created.displayID)
     }
     // Gives the display the "sRGB IEC61966-2.1" profile (Internet & Web preset).
@@ -79,12 +84,12 @@ final class DisplayHelper: NSObject, NSApplicationDelegate {
         guard ColorSyncDeviceSetCustomProfiles(kColorSyncDisplayDeviceClass.takeUnretainedValue(), uuid, profiles) else { throw fail("Cannot set the sRGB color profile on Fuzzy Display.") }
     }
     func configure(height: Int) throws {
-        guard let display = display, height >= 1080, height <= 4096 else { throw fail("Invalid display geometry.") }
+        guard let display = display, height >= gameHeight, height <= 4096 else { throw fail("Invalid display geometry.") }
         stream?.stop()
         stream = nil
         let settings = CGVirtualDisplaySettings()
         settings.hiDPI = 0
-        settings.modes = [CGVirtualDisplayMode(width: 1920, height: UInt(height), refreshRate: 60)]
+        settings.modes = [CGVirtualDisplayMode(width: UInt(width), height: UInt(height), refreshRate: 60)]
         guard display.apply(settings) else { throw fail("macOS rejected the non-Retina display mode.") }
         self.height = height
         settlingUntil = Date().addingTimeInterval(1)
@@ -93,15 +98,15 @@ final class DisplayHelper: NSObject, NSApplicationDelegate {
     func validateDisplay() throws {
         guard let display = display, CGDisplayIsActive(display.displayID) != 0,
               let mode = CGDisplayCopyDisplayMode(display.displayID),
-              mode.width == 1920, mode.height == height,
-              mode.pixelWidth == 1920, mode.pixelHeight == height,
+              mode.width == width, mode.height == height,
+              mode.pixelWidth == width, mode.pixelHeight == height,
               let screen = screen(), screen.backingScaleFactor == 1 else {
             throw fail("Fuzzy Display is unavailable or is not running at 1x scale.")
         }
     }
     func window() throws -> (NSRunningApplication, AXUIElement)? {
         let apps = NSWorkspace.shared.runningApplications.filter { $0.bundleIdentifier == "com.roblox.RobloxPlayer" }
-        guard apps.count <= 1 else { throw fail("1080p display mode supports one Roblox client. Close the extra clients.") }
+        guard apps.count <= 1 else { throw fail("Virtual display mode supports one Roblox client. Close the extra clients.") }
         guard let app = apps.first else { return nil }
         let ax = AXUIElementCreateApplication(app.processIdentifier)
         guard let raw = value(ax, kAXMainWindowAttribute) else { return nil }
@@ -140,13 +145,13 @@ final class DisplayHelper: NSObject, NSApplicationDelegate {
         titleHeight = measuredTitleHeight
         guard let targetScreen = screen() else { throw fail("Virtual screen disappeared.") }
         let insets = targetScreen.frame.height - targetScreen.visibleFrame.height
-        let requiredHeight = Int(ceil(1080 + titleHeight + insets))
+        let requiredHeight = Int(ceil(CGFloat(gameHeight) + titleHeight + insets))
         if height != requiredHeight { try configure(height: requiredHeight); return }
         let bounds = CGDisplayBounds(display!.displayID)
         let topInset = targetScreen.frame.maxY - targetScreen.visibleFrame.maxY
-        crop = CGRect(x: bounds.minX, y: bounds.minY + topInset + titleHeight, width: 1920, height: 1080)
+        crop = CGRect(x: bounds.minX, y: bounds.minY + topInset + titleHeight, width: CGFloat(width), height: CGFloat(gameHeight))
         var point = CGPoint(x: crop.minX, y: crop.minY - titleHeight)
-        var size = CGSize(width: 1920, height: 1080 + titleHeight)
+        var size = CGSize(width: CGFloat(width), height: CGFloat(gameHeight) + titleHeight)
         try set(ax, kAXMinimizedAttribute, kCFBooleanFalse)
         try set(ax, kAXSizeAttribute, AXValueCreate(.cgSize, &size)!)
         try set(ax, kAXPositionAttribute, AXValueCreate(.cgPoint, &point)!)
@@ -187,9 +192,9 @@ final class DisplayHelper: NSObject, NSApplicationDelegate {
             preview = window
         }
         let bounds = CGDisplayBounds(display.displayID)
-        let source = CGRect(x: crop.minX - bounds.minX, y: crop.minY - bounds.minY, width: 1920, height: 1080)
+        let source = CGRect(x: crop.minX - bounds.minX, y: crop.minY - bounds.minY, width: crop.width, height: crop.height)
         let properties: [CFString: Any] = [CGDisplayStream.sourceRect: source.dictionaryRepresentation, CGDisplayStream.showCursor: true, CGDisplayStream.preserveAspectRatio: true]
-        guard let created = CGDisplayStream(dispatchQueueDisplay: display.displayID, outputWidth: 1920, outputHeight: 1080, pixelFormat: 1_111_970_369, properties: properties as CFDictionary, queue: .main, handler: { [weak self] status, _, surface, _ in
+        guard let created = CGDisplayStream(dispatchQueueDisplay: display.displayID, outputWidth: width, outputHeight: gameHeight, pixelFormat: 1_111_970_369, properties: properties as CFDictionary, queue: .main, handler: { [weak self] status, _, surface, _ in
             if status == .frameComplete, let surface = surface { self?.preview?.contentView?.layer?.contents = surface }
         }), created.start() == .success else { throw fail("Cannot stream the Roblox preview. Check Screen Recording permission for Fuzzy Display.") }
         stream = created
@@ -247,9 +252,9 @@ final class DisplayHelper: NSObject, NSApplicationDelegate {
                 }
                 guard let (app, ax) = try window(), app.processIdentifier == windowPID else { ready = false; windowID = 0; publish(); return }
                 let (point, size) = try frame(ax)
-                if abs(point.x - crop.minX) >= 1 || abs(point.y + titleHeight - crop.minY) >= 1 || size.width != 1920 || abs(size.height - titleHeight - 1080) >= 1 || (value(ax, "AXFullScreen") as? Bool) == true {
+                if abs(point.x - crop.minX) >= 1 || abs(point.y + titleHeight - crop.minY) >= 1 || abs(size.width - CGFloat(width)) >= 1 || abs(size.height - titleHeight - CGFloat(gameHeight)) >= 1 || (value(ax, "AXFullScreen") as? Bool) == true {
                     ready = false
-                    throw fail("Roblox moved or changed size. Restart the macro to restore its 1080p game area.")
+                    throw fail("Roblox moved or changed size. Restart the macro to restore its \(width)x\(gameHeight) game area.")
                 }
             }
         } catch { self.error = error.localizedDescription; ready = false }
@@ -261,7 +266,7 @@ final class DisplayHelper: NSObject, NSApplicationDelegate {
             let bounds = CGDisplayBounds(display.displayID)
             state["display_id"] = display.displayID
             state["display"] = [bounds.minX, bounds.minY, bounds.width, bounds.height]
-            state["content"] = [crop.minX, crop.minY, 1920, 1080]
+            state["content"] = [crop.minX, crop.minY, width, gameHeight]
         }
         do { try JSONSerialization.data(withJSONObject: state).write(to: directory.appendingPathComponent("status.json"), options: .atomic) }
         catch { fputs("Cannot write Fuzzy Display status: \(error)\n", stderr); NSApp.terminate(nil) }
@@ -269,12 +274,15 @@ final class DisplayHelper: NSObject, NSApplicationDelegate {
     func applicationWillTerminate(_ notification: Notification) { restore(); stream?.stop(); preview?.orderOut(nil); display = nil }
 }
 
-if CommandLine.arguments.contains("--version") { print("Fuzzy Display 1.0.0 protocol 1"); exit(0) }
-guard CommandLine.arguments.count == 3, let parent = Int32(CommandLine.arguments[2]), parent > 0 else {
-    fputs("Usage: FuzzyDisplay SESSION_DIRECTORY PARENT_PID\n", stderr)
+if CommandLine.arguments.contains("--version") { print("Fuzzy Display 1.1.0 protocol 1"); exit(0) }
+// Game-area sizes Fuzzy offers. Each runs at 1x scale.
+let sizes = ["1920x1080": (1920, 1080), "1600x900": (1600, 900), "1366x768": (1366, 768)]
+guard CommandLine.arguments.count == 4, let parent = Int32(CommandLine.arguments[2]), parent > 0,
+      let (width, height) = sizes[CommandLine.arguments[3]] else {
+    fputs("Usage: FuzzyDisplay SESSION_DIRECTORY PARENT_PID 1920x1080|1600x900|1366x768\n", stderr)
     exit(64)
 }
 let app = NSApplication.shared
-let helper = DisplayHelper(directory: URL(fileURLWithPath: CommandLine.arguments[1]), parent: parent)
+let helper = DisplayHelper(directory: URL(fileURLWithPath: CommandLine.arguments[1]), parent: parent, width: width, height: height)
 app.delegate = helper
 app.run()
